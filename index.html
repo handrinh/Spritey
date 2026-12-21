@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sprite Sheet Extractor &amp; Splitter (Scriptable iOS v4)</title>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f131a;
+      --panel: #171d28;
+      --panel-2: #1f2736;
+      --border: #2f3a4f;
+      --text: #e8eef8;
+      --muted: #98a6bd;
+      --accent: #4f8cff;
+      --accent-2: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 12px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    header h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select, input[type="text"], input[type="password"] {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.success { background: #15803d; border-color: #22c55e; color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status-bar {
+      padding: 8px 16px;
+      background: #121721;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .status-text.error { color: #fca5a5; font-weight: 600; }
+    .layout {
+      display: grid;
+      grid-template-columns: 310px 1fr 290px;
+      flex: 1;
+      min-height: 0;
+    }
+    @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    aside.right { border-right: none; border-left: 1px solid var(--border); }
+    .group {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .group h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    label.row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; gap: 8px; }
+    label.check { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+    input[type="range"] { width: 130px; }
+    .canvas-wrap {
+      position: relative;
+      overflow: auto;
+      background:
+        linear-gradient(45deg, #1b2230 25%, transparent 25%),
+        linear-gradient(-45deg, #1b2230 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1b2230 75%),
+        linear-gradient(-45deg, transparent 75%, #1b2230 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    canvas#stage { max-width: 100%; height: auto; box-shadow: 0 10px 30px rgba(0,0,0,0.45); touch-action: none; }
+    .sprite-list { display: flex; flex-direction: column; gap: 8px; }
+    .sprite-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      display: grid;
+      grid-template-columns: 48px 1fr auto;
+      gap: 8px;
+      align-items: center;
+    }
+    .sprite-card.selected { border-color: var(--accent); }
+    .sprite-card.ignored { opacity: 0.55; }
+    .sprite-card img { width: 48px; height: 48px; object-fit: contain; background: #0d1118; border-radius: 6px; border: 1px solid var(--border); }
+    .badge { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 999px; background: #28354d; color: var(--text); margin-left: 4px; }
+    .badge.text-badge { background: #713f12; color: #fde68a; }
+    .progress { width: 100%; height: 6px; background: #0d1118; border-radius: 999px; overflow: hidden; }
+    .progress > div { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.75); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; max-width: 720px; width: 100%; max-height: 85vh; display: flex; flex-direction: column; gap: 10px; }
+    textarea { width: 100%; height: 320px; background: #0c1017; color: #d8e5ff; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .small { font-size: 11px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Sprite Extractor <span class="badge" id="envBadge">Browser</span></h1>
+    <div class="toolbar">
+      <input type="file" id="fileInput" accept="image/*" />
+      <button id="detectBtn" class="primary" disabled>Neu erkennen</button>
+      <button id="ocrBtn" disabled>OCR &amp; Auto-Name</button>
+      <button id="zipBtn" class="success" disabled>ZIP exportieren</button>
+      <button id="folderBtn" disabled>In Ordner speichern</button>
+      <button id="scriptableCodeBtn">Scriptable-Code</button>
+    </div>
+  </header>
+
+  <div class="status-bar">
+    <div id="statusText" class="status-text">Bereit. Bitte ein Sprite-Sheet laden.</div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <span id="zoomLabel">Zoom: 100%</span>
+      <button id="zoomOutBtn">-</button>
+      <button id="zoomInBtn">+</button>
+      <button id="addBoxBtn" disabled>+ Box</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <aside>
+      <div class="group">
+        <h2>Erkennung</h2>
+        <label class="row">Alpha-Schwelle <span id="alphaVal">25</span>
+          <input type="range" id="alphaThreshold" min="1" max="250" value="25" />
+        </label>
+        <label class="row">Min. Fläche (px) <span id="areaVal">64</span>
+          <input type="range" id="minArea" min="16" max="5000" step="16" value="64" />
+        </label>
+        <label class="row">Padding (px) <span id="padVal">2</span>
+          <input type="range" id="padding" min="0" max="24" value="2" />
+        </label>
+        <label class="row">Fragment-Merge <span id="mergeVal">8</span>
+          <input type="range" id="mergeDist" min="0" max="40" value="8" />
+        </label>
+        <label class="check"><input type="checkbox" id="conn8" checked /> 8-Wege Nachbarschaft</label>
+        <label class="check"><input type="checkbox" id="bgKey" checked /> Auto Hintergrund-Keying</label>
+        <label class="row">Key-Toleranz <span id="keyTolVal">28</span>
+          <input type="range" id="keyTol" min="0" max="120" value="28" />
+        </label>
+        <button id="pickBgBtn" disabled>Hintergrund per Pipette</button>
+      </div>
+
+      <div class="group">
+        <h2>OCR &amp; Textfilter</h2>
+        <label class="row">Sprache
+          <select id="ocrLang">
+            <option value="eng+deu">eng+deu</option>
+            <option value="eng">eng</option>
+            <option value="deu">deu</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="ignoreTextSprites" checked /> Text als Sprite ignorieren</label>
+        <label class="check"><input type="checkbox" id="attachNearbyText" checked /> Nahen Text in Sprite einbeziehen</label>
+        <label class="check"><input type="checkbox" id="useOcrNames" checked /> OCR-Text als Namensvorschlag</label>
+        <div class="progress"><div id="ocrProgress"></div></div>
+        <div class="small" id="ocrStatus">OCR inaktiv</div>
+      </div>
+
+      <div class="group">
+        <h2>Auto-Benennung (optional KI)</h2>
+        <input type="password" id="geminiKey" placeholder="Gemini API Key (optional, lokal)" />
+        <label class="check"><input type="checkbox" id="useGemini" /> Gemini Vision nutzen</label>
+        <div class="small">Ohne Key läuft die lokale Heuristik + OCR-Label.</div>
+      </div>
+    </aside>
+
+    <main class="canvas-wrap" id="canvasWrap">
+      <canvas id="stage" width="640" height="360"></canvas>
+    </main>
+
+    <aside class="right">
+      <div class="group">
+        <h2>Sprites (<span id="spriteCount">0</span>)</h2>
+        <div class="sprite-list" id="spriteList"></div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="modal-backdrop" id="scriptableModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Scriptable (iOS) Wrapper-Code v4</strong>
+        <button id="closeModalBtn">Schließen</button>
+      </div>
+      <div class="small">Führe dieses Skript in Scriptable aus (statt die HTML-Datei direkt zu öffnen). Nach dem Tippen auf <strong>ZIP exportieren</strong> oder <strong>In Ordner speichern</strong> schließt du das WebView oben links über <strong>X</strong> – dann speichert Scriptable automatisch im gewählten Ordner.</div>
+      <textarea id="scriptableCodeArea" readonly></textarea>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button id="copyScriptableBtn" class="primary">Code kopieren</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      img: null, width: 0, height: 0, zoom: 1,
+      boxes: [], textBoxes: [], selectedId: null,
+      bgColor: null, pickingBg: false, addingBox: false, dragState: null
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const stage = $("stage");
+    const ctx = stage.getContext("2d", { willReadFrequently: true });
+
+    const detectScriptable = () => !!(
+      window.__FORCE_SCRIPTABLE__ ||
+      new URLSearchParams(location.search).get("scriptable") === "1" ||
+      window.Scriptable ||
+      (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.scriptable) ||
+      /Scriptable/i.test(navigator.userAgent)
+    );
+    let isScriptable = detectScriptable();
+    function refreshEnvBadge() {
+      isScriptable = detectScriptable();
+      $("envBadge").textContent = isScriptable ? "Scriptable iOS" : "Browser";
+    }
+    refreshEnvBadge();
+    window.addEventListener("focus", refreshEnvBadge);
+
+    const SCRIPTABLE_WRAPPER = `// Scriptable (iOS) Wrapper v4 für sprite-extractor-v4.html
+const fm = FileManager.iCloud();
+const htmlPath = fm.joinPath(fm.documentsDirectory(), "sprite-extractor-v4.html");
+if (!fm.fileExists(htmlPath)) {
+  throw new Error("sprite-extractor-v4.html nicht im iCloud Scriptable-Ordner gefunden.");
+}
+
+const wv = new WebView();
+await wv.loadFile(htmlPath);
+await wv.evaluateJavaScript("window.__FORCE_SCRIPTABLE__ = true; if (typeof refreshEnvBadge === 'function') refreshEnvBadge();");
+
+// WebView anzeigen. Export wird beim Schließen (X) direkt über evaluateJavaScript ausgelesen.
+await wv.present(true);
+
+const raw = await wv.evaluateJavaScript(\`(() => {
+  const p = window.__SCRIPTABLE_EXPORT__ || null;
+  window.__SCRIPTABLE_EXPORT__ = null;
+  return p ? JSON.stringify(p) : "";
+})()\`).catch(() => "");
+
+if (raw) {
+  const payload = JSON.parse(raw);
+  const folder = await DocumentPicker.openFolder();
+  if (payload.type === "zip") {
+    const outPath = fm.joinPath(folder, payload.filename || "sprites.zip");
+    fm.write(outPath, Data.fromBase64(payload.base64));
+    await ShareSheet.present([outPath]);
+  } else if (payload.type === "folder") {
+    const saved = [];
+    for (const f of payload.files || []) {
+      const p = fm.joinPath(folder, f.name);
+      fm.write(p, Data.fromBase64(f.base64));
+      saved.push(p);
+    }
+    if (saved.length) await ShareSheet.present(saved);
+  }
+}`;
+    $("scriptableCodeArea").value = SCRIPTABLE_WRAPPER;
+
+    function setStatus(msg, isError = false) {
+      const el = $("statusText");
+      el.textContent = msg;
+      el.classList.toggle("error", !!isError);
+    }
+
+    window.addEventListener("error", (e) => setStatus("JS-Fehler: " + (e.message || e.error || "Unbekannt"), true));
+    window.addEventListener("unhandledrejection", (e) => setStatus("Promise-Fehler: " + (e.reason?.message || e.reason), true));
+
+    try {
+      const savedKey = localStorage.getItem("sprite_gemini_key");
+      if (savedKey) $("geminiKey").value = savedKey;
+      $("geminiKey").addEventListener("change", () => localStorage.setItem("sprite_gemini_key", $("geminiKey").value.trim()));
+    } catch (_) {}
+
+    function syncSliderLabels() {
+      $("alphaVal").textContent = $("alphaThreshold").value;
+      $("areaVal").textContent = $("minArea").value;
+      $("padVal").textContent = $("padding").value;
+      $("mergeVal").textContent = $("mergeDist").value;
+      $("keyTolVal").textContent = $("keyTol").value;
+      $("zoomLabel").textContent = `Zoom: ${Math.round(state.zoom * 100)}%`;
+    }
+
+    ["alphaThreshold", "minArea", "padding", "mergeDist", "keyTol"].forEach((id) => {
+      $(id).addEventListener("input", () => { syncSliderLabels(); if (state.img) detectSprites(); });
+    });
+    ["conn8", "bgKey", "ignoreTextSprites", "attachNearbyText", "useOcrNames"].forEach((id) => {
+      $(id).addEventListener("change", () => { if (state.img) detectSprites(); });
+    });
+
+    $("fileInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          state.img = img;
+          state.width = img.naturalWidth || img.width;
+          state.height = img.naturalHeight || img.height;
+          state.textBoxes = [];
+          state.bgColor = null;
+          stage.width = state.width;
+          stage.height = state.height;
+          updateCanvasSize();
+          ["detectBtn", "ocrBtn", "zipBtn", "folderBtn", "pickBgBtn", "addBoxBtn"].forEach((id) => $(id).disabled = false);
+          detectSprites();
+        };
+        img.onerror = () => setStatus("Bild konnte nicht geladen werden.", true);
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    function updateCanvasSize() {
+      if (!state.width || !state.height) return;
+      stage.style.width = `${Math.round(state.width * state.zoom)}px`;
+      stage.style.height = `${Math.round(state.height * state.zoom)}px`;
+    }
+
+    $("zoomInBtn").addEventListener("click", () => { state.zoom = Math.min(4, +(state.zoom + 0.25).toFixed(2)); syncSliderLabels(); updateCanvasSize(); });
+    $("zoomOutBtn").addEventListener("click", () => { state.zoom = Math.max(0.25, +(state.zoom - 0.25).toFixed(2)); syncSliderLabels(); updateCanvasSize(); });
+
+    $("pickBgBtn").addEventListener("click", () => {
+      state.pickingBg = !state.pickingBg; state.addingBox = false;
+      setStatus(state.pickingBg ? "Klicke auf das Bild, um die Hintergrundfarbe zu wählen." : "Pipette beendet.");
+    });
+    $("addBoxBtn").addEventListener("click", () => {
+      state.addingBox = !state.addingBox; state.pickingBg = false;
+      setStatus(state.addingBox ? "Ziehe ein Rechteck auf dem Canvas, um ein Sprite hinzuzufügen." : "Box-Modus beendet.");
+    });
+    $("detectBtn").addEventListener("click", () => detectSprites());
+
+    function sampleCornerColor(data, w, h) {
+      const coords = [[0,0],[w-1,0],[0,h-1],[w-1,h-1],[Math.floor(w/2),0],[0,Math.floor(h/2)]];
+      let r = 0, g = 0, b = 0, count = 0;
+      for (const [x, y] of coords) {
+        const i = (y * w + x) * 4;
+        if (data[i + 3] > 200) { r += data[i]; g += data[i + 1]; b += data[i + 2]; count++; }
+      }
+      return count ? [r / count, g / count, b / count] : null;
+    }
+
+    function getForegroundMask() {
+      const tempCanvas = document.createElement("canvas");
+      tempCanvas.width = state.width; tempCanvas.height = state.height;
+      const tctx = tempCanvas.getContext("2d", { willReadFrequently: true });
+      tctx.drawImage(state.img, 0, 0);
+      const data = tctx.getImageData(0, 0, state.width, state.height).data;
+      const w = state.width, h = state.height;
+      const alphaTh = +$("alphaThreshold").value;
+      const useKey = $("bgKey").checked;
+      const tol = +$("keyTol").value;
+
+      let hasAlpha = false;
+      for (let i = 3; i < data.length; i += 4) { if (data[i] < 245) { hasAlpha = true; break; } }
+      const bg = state.bgColor || (useKey && !hasAlpha ? sampleCornerColor(data, w, h) : null);
+      const mask = new Uint8Array(w * h);
+
+      for (let p = 0; p < w * h; p++) {
+        const i = p * 4;
+        if (data[i + 3] < alphaTh) { mask[p] = 0; continue; }
+        if (useKey && bg) {
+          const dist = Math.hypot(data[i] - bg[0], data[i+1] - bg[1], data[i+2] - bg[2]);
+          if (dist <= tol) { mask[p] = 0; continue; }
+        }
+        mask[p] = 1;
+      }
+      return { mask, data, hasAlpha, bg };
+    }
+
+    function detectSprites() {
+      if (!state.img) return;
+      const { mask, data, hasAlpha, bg } = getForegroundMask();
+      const w = state.width, h = state.height;
+      const minArea = +$("minArea").value, pad = +$("padding").value, mergeDist = +$("mergeDist").value;
+      const conn8 = $("conn8").checked;
+      const visited = new Uint8Array(w * h);
+      const rawBoxes = [];
+      const dirs = conn8 ? [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]] : [[0,-1],[-1,0],[1,0],[0,1]];
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const start = y * w + x;
+          if (!mask[start] || visited[start]) continue;
+          const queue = [start]; visited[start] = 1;
+          let minX = x, maxX = x, minY = y, maxY = y, area = 0, head = 0;
+          while (head < queue.length) {
+            const p = queue[head++], px = p % w, py = (p - px) / w;
+            area++;
+            if (px < minX) minX = px; if (px > maxX) maxX = px;
+            if (py < minY) minY = py; if (py > maxY) maxY = py;
+            for (const [dx, dy] of dirs) {
+              const nx = px + dx, ny = py + dy;
+              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+              const np = ny * w + nx;
+              if (mask[np] && !visited[np]) { visited[np] = 1; queue.push(np); }
+            }
+          }
+          if (area >= minArea) {
+            rawBoxes.push({
+              x: Math.max(0, minX - pad), y: Math.max(0, minY - pad),
+              w: Math.min(w, maxX + 1 + pad) - Math.max(0, minX - pad),
+              h: Math.min(h, maxY + 1 + pad) - Math.max(0, minY - pad), area
+            });
+          }
+        }
+      }
+
+      const merged = [];
+      for (const b of rawBoxes) {
+        let didMerge = false;
+        for (const m of merged) {
+          if (b.x <= m.x + m.w + mergeDist && b.x + b.w + mergeDist >= m.x && b.y <= m.y + m.h + mergeDist && b.y + b.h + mergeDist >= m.y) {
+            const nx = Math.min(m.x, b.x), ny = Math.min(m.y, b.y);
+            m.w = Math.max(m.x + m.w, b.x + b.w) - nx; m.h = Math.max(m.y + m.h, b.y + b.h) - ny;
+            m.x = nx; m.y = ny; m.area += b.area; didMerge = true; break;
+          }
+        }
+        if (!didMerge) merged.push({ ...b });
+      }
+
+      const ignoreText = $("ignoreTextSprites").checked, attachText = $("attachNearbyText").checked;
+      const boxes = merged.map((b, idx) => ({
+        id: idx + 1, x: b.x, y: b.y, w: b.w, h: b.h, area: b.area,
+        name: classifyHeuristic(b, data, w, h), ocrText: "", isTextOnly: false, linkedText: false, enabled: true
+      }));
+
+      for (const tb of state.textBoxes) {
+        tb.linked = false;
+        let bestSprite = null, bestDist = Infinity;
+        for (const s of boxes) {
+          const dist = Math.hypot(Math.max(0, s.x - (tb.x + tb.w), tb.x - (s.x + s.w)), Math.max(0, s.y - (tb.y + tb.h), tb.y - (s.y + s.h)));
+          if (dist < 42 && dist < bestDist) { bestDist = dist; bestSprite = s; }
+        }
+        if (bestSprite && attachText) {
+          tb.linked = true; bestSprite.linkedText = true;
+          bestSprite.ocrText = (bestSprite.ocrText + " " + tb.text).trim();
+          const nx = Math.min(bestSprite.x, tb.x), ny = Math.min(bestSprite.y, tb.y);
+          bestSprite.w = Math.max(bestSprite.x + bestSprite.w, tb.x + tb.w) - nx;
+          bestSprite.h = Math.max(bestSprite.y + bestSprite.h, tb.y + tb.h) - ny;
+          bestSprite.x = nx; bestSprite.y = ny;
+        } else if (ignoreText) {
+          for (const s of boxes) {
+            const iw = Math.min(s.x + s.w, tb.x + tb.w) - Math.max(s.x, tb.x);
+            const ih = Math.min(s.y + s.h, tb.y + tb.h) - Math.max(s.y, tb.y);
+            if (iw > 0 && ih > 0 && (iw * ih) / (s.w * s.h) > 0.55) {
+              s.isTextOnly = true; s.enabled = false; s.ocrText = tb.text; s.name = "text_" + sanitizeName(tb.text || "label");
+            }
+          }
+        }
+      }
+
+      if ($("useOcrNames").checked) {
+        for (const s of boxes) {
+          if (!s.isTextOnly && s.ocrText) {
+            const clean = sanitizeName(s.ocrText);
+            if (clean.length >= 2) s.name = `${s.name}_${clean}`;
+          }
+        }
+      }
+
+      state.boxes = boxes;
+      state.selectedId = boxes.length ? boxes[0].id : null;
+      renderAll();
+      setStatus(`Erkannt: ${boxes.length} Sprites (${w}×${h}, ${hasAlpha ? "Alpha" : (bg ? "Key RGB(" + bg.map(Math.round).join(",") + ")" : "Kein Key")}).`);
+    }
+
+    function sanitizeName(str) {
+      return (str || "sprite").toLowerCase().replace(/[^a-z0-9äöü_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "sprite";
+    }
+
+    function classifyHeuristic(b, data, w) {
+      const ratio = b.w / Math.max(1, b.h);
+      let symScore = 0, samples = 0;
+      const step = Math.max(1, Math.floor(Math.min(b.w, b.h) / 16));
+      for (let y = b.y; y < b.y + b.h; y += step) {
+        for (let x = 0; x < Math.floor(b.w / 2); x += step) {
+          const i1 = (y * w + (b.x + x)) * 4, i2 = (y * w + (b.x + b.w - 1 - x)) * 4;
+          if (i2 + 3 < data.length) {
+            const diff = Math.abs(data[i1] - data[i2]) + Math.abs(data[i1+1] - data[i2+1]) + Math.abs(data[i1+2] - data[i2+2]);
+            if (diff < 60) symScore++; samples++;
+          }
+        }
+      }
+      const sym = samples ? symScore / samples : 0;
+      if (ratio > 0.75 && ratio < 1.35 && Math.max(b.w, b.h) <= 96 && sym > 0.55) return "icon";
+      if (ratio >= 0.45 && ratio <= 1.2 && b.h > b.w * 1.15 && sym > 0.5) return "character";
+      if (ratio > 1.8 && b.h < 90) return "bar_ui";
+      if (ratio > 1.25) return "prop_wide";
+      return "sprite";
+    }
+
+    function renderAll() {
+      ctx.clearRect(0, 0, state.width, state.height);
+      if (state.img) ctx.drawImage(state.img, 0, 0);
+      for (const b of state.boxes) {
+        const isSel = b.id === state.selectedId;
+        ctx.save();
+        ctx.lineWidth = isSel ? 3 : 2;
+        ctx.strokeStyle = b.isTextOnly ? "#eab308" : (b.enabled ? (isSel ? "#4f8cff" : "#22c55e") : "#64748b");
+        ctx.setLineDash(b.isTextOnly ? [5, 4] : []);
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+        ctx.fillStyle = "rgba(15, 19, 26, 0.78)";
+        ctx.fillRect(b.x, Math.max(0, b.y - 18), Math.min(b.w + 40, 180), 18);
+        ctx.fillStyle = "#fff"; ctx.font = "11px sans-serif";
+        ctx.fillText(`#${b.id} ${b.name}`, b.x + 4, Math.max(12, b.y - 5));
+        ctx.restore();
+      }
+      for (const tb of state.textBoxes) {
+        ctx.save();
+        ctx.strokeStyle = tb.linked ? "#a855f7" : "#eab308";
+        ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
+        ctx.strokeRect(tb.x, tb.y, tb.w, tb.h);
+        ctx.restore();
+      }
+      renderList();
+    }
+
+    function getBoxCanvasDataUrl(b) {
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(b.w)); c.height = Math.max(1, Math.round(b.h));
+      c.getContext("2d").drawImage(state.img, b.x, b.y, b.w, b.h, 0, 0, c.width, c.height);
+      return c.toDataURL("image/png");
+    }
+
+    function renderList() {
+      const list = $("spriteList"); list.innerHTML = "";
+      const activeBoxes = state.boxes.filter((b) => b.enabled && !b.isTextOnly);
+      $("spriteCount").textContent = `${activeBoxes.length}/${state.boxes.length}`;
+      for (const b of state.boxes) {
+        const card = document.createElement("div");
+        card.className = "sprite-card" + (b.id === state.selectedId ? " selected" : "") + (!b.enabled ? " ignored" : "");
+        const img = document.createElement("img"); img.src = state.img ? getBoxCanvasDataUrl(b) : "";
+        img.onclick = () => { state.selectedId = b.id; renderAll(); };
+        const meta = document.createElement("div");
+        const input = document.createElement("input"); input.type = "text"; input.value = b.name; input.style.width = "100%";
+        input.onchange = () => { b.name = sanitizeName(input.value); renderAll(); };
+        const info = document.createElement("div"); info.className = "small";
+        info.innerHTML = `${Math.round(b.w)}×${Math.round(b.h)} ` + (b.isTextOnly ? `<span class="badge text-badge">TEXT</span>` : "");
+        meta.appendChild(input); meta.appendChild(info);
+        const actions = document.createElement("div"); actions.style.display = "flex"; actions.style.flexDirection = "column"; actions.style.gap = "4px";
+        const chk = document.createElement("input"); chk.type = "checkbox"; chk.checked = b.enabled;
+        chk.onchange = () => { b.enabled = chk.checked; renderAll(); };
+        const del = document.createElement("button"); del.textContent = "×"; del.style.padding = "2px 6px";
+        del.onclick = () => { state.boxes = state.boxes.filter((x) => x.id !== b.id); renderAll(); };
+        actions.appendChild(chk); actions.appendChild(del);
+        card.appendChild(img); card.appendChild(meta); card.appendChild(actions); list.appendChild(card);
+      }
+    }
+
+    function canvasCoords(e) {
+      const rect = stage.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(state.width, (e.clientX - rect.left) / state.zoom)),
+        y: Math.max(0, Math.min(state.height, (e.clientY - rect.top) / state.zoom))
+      };
+    }
+
+    stage.addEventListener("pointerdown", (e) => {
+      if (!state.img) return;
+      const pt = canvasCoords(e);
+      if (state.pickingBg) {
+        const px = ctx.getImageData(Math.floor(pt.x), Math.floor(pt.y), 1, 1).data;
+        state.bgColor = [px[0], px[1], px[2]]; state.pickingBg = false; detectSprites(); return;
+      }
+      if (state.addingBox) { state.dragState = { startX: pt.x, startY: pt.y, curX: pt.x, curY: pt.y }; return; }
+      const hit = state.boxes.find((b) => pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h);
+      if (hit) { state.selectedId = hit.id; renderAll(); }
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!state.dragState) return;
+      const pt = canvasCoords(e); state.dragState.curX = pt.x; state.dragState.curY = pt.y; renderAll();
+      const d = state.dragState;
+      ctx.save(); ctx.strokeStyle = "#4f8cff"; ctx.lineWidth = 2;
+      ctx.strokeRect(Math.min(d.startX, d.curX), Math.min(d.startY, d.curY), Math.abs(d.curX - d.startX), Math.abs(d.curY - d.startY));
+      ctx.restore();
+    });
+    stage.addEventListener("pointerup", () => {
+      if (!state.dragState) return;
+      const d = state.dragState; state.dragState = null;
+      const x = Math.min(d.startX, d.curX), y = Math.min(d.startY, d.curY), w = Math.abs(d.curX - d.startX), h = Math.abs(d.curY - d.startY);
+      if (w > 8 && h > 8) {
+        const id = (state.boxes.reduce((m, b) => Math.max(m, b.id), 0) || 0) + 1;
+        state.boxes.push({ id, x, y, w, h, area: w * h, name: `sprite_${id}`, ocrText: "", isTextOnly: false, linkedText: false, enabled: true });
+        state.selectedId = id;
+      }
+      state.addingBox = false; renderAll();
+    });
+
+    $("ocrBtn").addEventListener("click", async () => {
+      if (!state.img || !window.Tesseract) return setStatus("Tesseract nicht verfügbar.", true);
+      try {
+        $("ocrBtn").disabled = true; $("ocrStatus").textContent = "Starte OCR...";
+        const worker = await Tesseract.createWorker($("ocrLang").value, 1, {
+          logger: (m) => {
+            if (m.status === "recognizing text" && typeof m.progress === "number") {
+              $("ocrProgress").style.width = `${Math.round(m.progress * 100)}%`;
+              $("ocrStatus").textContent = `OCR: ${Math.round(m.progress * 100)}%`;
+            }
+          }
+        });
+        const { data } = await worker.recognize(stage);
+        await worker.terminate();
+        state.textBoxes = (data.words || []).filter((w) => (w.text || "").trim().length >= 2 && w.confidence >= 45)
+          .map((w) => ({ text: w.text.trim(), x: w.bbox.x0, y: w.bbox.y0, w: Math.max(1, w.bbox.x1 - w.bbox.x0), h: Math.max(1, w.bbox.y1 - w.bbox.y0), linked: false }));
+        $("ocrStatus").textContent = `${state.textBoxes.length} Textblöcke erkannt`;
+        detectSprites();
+      } catch (err) { setStatus("OCR-Fehler: " + (err.message || err), true); }
+      finally { $("ocrBtn").disabled = false; }
+    });
+
+    function collectExportFiles() {
+      const active = state.boxes.filter((b) => b.enabled && !b.isTextOnly);
+      const used = new Map();
+      return active.map((b, idx) => {
+        const base = sanitizeName(b.name || `sprite_${idx + 1}`);
+        const count = (used.get(base) || 0) + 1; used.set(base, count);
+        const name = count > 1 ? `${base}_${count}.png` : `${base}.png`;
+        return { name, base64: getBoxCanvasDataUrl(b).split(",")[1] };
+      });
+    }
+
+    function sendToScriptable(payload) {
+      window.__SCRIPTABLE_EXPORT__ = payload;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(JSON.stringify(payload)).catch(() => {});
+        }
+      } catch (_) {}
+      setStatus("Bereit! Tippe jetzt oben links auf X – Scriptable öffnet dann den Ordner-Dialog.");
+    }
+
+    $("zipBtn").addEventListener("click", async () => {
+      const files = collectExportFiles();
+      if (!files.length) return setStatus("Keine aktiven Sprites zum Exportieren.", true);
+      if (!window.JSZip) return setStatus("JSZip nicht geladen.", true);
+
+      const zip = new JSZip();
+      for (const f of files) zip.file(f.name, f.base64, { base64: true });
+      const base64Zip = await zip.generateAsync({ type: "base64" });
+      const filename = "sprites.zip";
+
+      if (isScriptable || !window.showSaveFilePicker) {
+        sendToScriptable({ type: "zip", filename, base64: base64Zip });
+        return;
+      }
+
+      const blob = await zip.generateAsync({ type: "blob" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setStatus(`ZIP exportiert (${files.length} Sprites).`);
+    });
+
+    $("folderBtn").addEventListener("click", async () => {
+      const files = collectExportFiles();
+      if (!files.length) return setStatus("Keine aktiven Sprites zum Exportieren.", true);
+      if (isScriptable || !window.showDirectoryPicker) {
+        sendToScriptable({ type: "folder", files });
+        return;
+      }
+      try {
+        const dir = await window.showDirectoryPicker();
+        for (const f of files) {
+          const handle = await dir.getFileHandle(f.name, { create: true });
+          const writable = await handle.createWritable();
+          const bin = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0));
+          await writable.write(bin); await writable.close();
+        }
+        setStatus(`${files.length} Sprites direkt in Ordner gespeichert.`);
+      } catch (err) { setStatus("Ordner-Export abgebrochen: " + (err.message || err), true); }
+    });
+
+    $("scriptableCodeBtn").addEventListener("click", () => $("scriptableModal").classList.add("open"));
+    $("closeModalBtn").addEventListener("click", () => $("scriptableModal").classList.remove("open"));
+    $("copyScriptableBtn").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(SCRIPTABLE_WRAPPER); setStatus("Scriptable-Wrapper kopiert."); }
+      catch (_) { $("scriptableCodeArea").select(); document.execCommand("copy"); setStatus("Scriptable-Wrapper kopiert."); }
+    });
+
+    syncSliderLabels();
+  </script>
+</body>
+</html>
